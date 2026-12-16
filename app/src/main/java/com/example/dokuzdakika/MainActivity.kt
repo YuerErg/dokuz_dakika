@@ -1,76 +1,34 @@
 package com.example.dokuzdakika
 
+import android.Manifest
 import android.app.Activity
-import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
-import android.media.AudioAttributes
-import android.media.AudioManager
-import android.media.MediaPlayer
-import android.media.RingtoneManager
+import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.Gravity
 import android.view.View
-import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
 class MainActivity : Activity() {
 
-    private enum class TimerState { IDLE, RUNNING, ALARMING, COOLDOWN }
-
-    private val workDuration = 9 * 60 // 9 dakika
-    private val cooldownDuration = 20 // 20 saniye
-
-    private var state = TimerState.IDLE
-    private var secondsLeft = workDuration
-
-    private val handler = Handler(Looper.getMainLooper())
-    private var mediaPlayer: MediaPlayer? = null
-    private var audioManager: AudioManager? = null
-    private var originalVolume = 0
-    private var currentVolume = 1
-    private var maxVolume = 1
-
     private lateinit var statusText: TextView
     private lateinit var timeText: TextView
     private lateinit var stopAlarmBtn: Button
     private lateinit var toggleBtn: Button
 
-    private val tickRunnable = object : Runnable {
-        override fun run() {
-            if (state == TimerState.RUNNING || state == TimerState.COOLDOWN) {
-                if (secondsLeft > 0) {
-                    secondsLeft--
-                    updateUI()
-                    handler.postDelayed(this, 1000L)
-                } else {
-                    if (state == TimerState.RUNNING) {
-                        startAlarm()
-                    } else {
-                        startRunning()
-                    }
-                }
-            }
-        }
-    }
-
-    private val volumeStepRunnable = object : Runnable {
-        override fun run() {
-            if (state == TimerState.ALARMING && currentVolume < maxVolume) {
-                currentVolume++
-                audioManager?.setStreamVolume(AudioManager.STREAM_ALARM, currentVolume, 0)
-                handler.postDelayed(this, 1500L)
-            }
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+        // Android 13 ve üzeri için bildirim izni iste
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+        }
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -99,7 +57,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             visibility = View.GONE
             setPadding(32, 40, 32, 40)
-            setOnClickListener { startCooldown() }
+            setOnClickListener { sendServiceAction(TimerService.ACTION_STOP_ALARM) }
         }
 
         toggleBtn = Button(this).apply {
@@ -108,7 +66,11 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             setPadding(32, 36, 32, 36)
             setOnClickListener {
-                if (state == TimerState.IDLE) startRunning() else stopAll()
+                if (TimerService.currentState == TimerService.TimerState.IDLE) {
+                    sendServiceAction(TimerService.ACTION_START)
+                } else {
+                    sendServiceAction(TimerService.ACTION_STOP_ALL)
+                }
             }
         }
 
@@ -123,95 +85,46 @@ class MainActivity : Activity() {
         layout.addView(toggleBtn, btnParams)
 
         setContentView(layout)
-        updateUI()
+        updateUI(TimerService.currentState, TimerService.currentSecondsLeft)
     }
 
-    private fun startRunning() {
-        stopAlarmSound()
-        handler.removeCallbacks(tickRunnable)
-        state = TimerState.RUNNING
-        secondsLeft = workDuration
-        updateUI()
-        handler.postDelayed(tickRunnable, 1000L)
-    }
-
-    private fun startCooldown() {
-        stopAlarmSound()
-        handler.removeCallbacks(tickRunnable)
-        state = TimerState.COOLDOWN
-        secondsLeft = cooldownDuration
-        updateUI()
-        handler.postDelayed(tickRunnable, 1000L)
-    }
-
-    private fun startAlarm() {
-        handler.removeCallbacks(tickRunnable)
-        state = TimerState.ALARMING
-        updateUI()
-
-        val am = audioManager ?: return
-        maxVolume = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-        originalVolume = am.getStreamVolume(AudioManager.STREAM_ALARM)
-        currentVolume = 1
-        am.setStreamVolume(AudioManager.STREAM_ALARM, currentVolume, 0)
-
-        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-        mediaPlayer = MediaPlayer().apply {
-            setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            setDataSource(this@MainActivity, alarmUri)
-            isLooping = true
-            prepare()
-            start()
+    override fun onResume() {
+        super.onResume()
+        TimerService.onUpdateListener = { state, seconds ->
+            runOnUiThread { updateUI(state, seconds) }
         }
-
-        handler.postDelayed(volumeStepRunnable, 1500L)
+        updateUI(TimerService.currentState, TimerService.currentSecondsLeft)
     }
 
-    private fun stopAlarmSound() {
-        handler.removeCallbacks(volumeStepRunnable)
-        mediaPlayer?.let {
-            if (it.isPlaying) it.stop()
-            it.release()
+    override fun onPause() {
+        super.onPause()
+        TimerService.onUpdateListener = null
+    }
+
+    private fun sendServiceAction(action: String) {
+        val intent = Intent(this, TimerService::class.java).apply {
+            this.action = action
         }
-        mediaPlayer = null
-        if (originalVolume > 0) {
-            audioManager?.setStreamVolume(AudioManager.STREAM_ALARM, originalVolume, 0)
+        if (action == TimerService.ACTION_START && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
         }
     }
 
-    private fun stopAll() {
-        stopAlarmSound()
-        handler.removeCallbacks(tickRunnable)
-        state = TimerState.IDLE
-        secondsLeft = workDuration
-        updateUI()
-    }
-
-    private fun updateUI() {
+    private fun updateUI(state: TimerService.TimerState, secondsLeft: Int) {
         val minutes = secondsLeft / 60
         val seconds = secondsLeft % 60
         timeText.text = String.format("%02d:%02d", minutes, seconds)
 
         statusText.text = when (state) {
-            TimerState.IDLE -> "Saat Kapalı"
-            TimerState.RUNNING -> "Odaklanma Süresi"
-            TimerState.ALARMING -> "SÜRE DOLDU!"
-            TimerState.COOLDOWN -> "Yeni Döngü Başlıyor..."
+            TimerService.TimerState.IDLE -> "Saat Kapalı"
+            TimerService.TimerState.RUNNING -> "Odaklanma Süresi"
+            TimerService.TimerState.ALARMING -> "SÜRE DOLDU!"
+            TimerService.TimerState.COOLDOWN -> "Yeni Döngü Başlıyor..."
         }
 
-        stopAlarmBtn.visibility = if (state == TimerState.ALARMING) View.VISIBLE else View.GONE
-        toggleBtn.text = if (state == TimerState.IDLE) "Saati Başlat" else "Saati Tamamen Kapat"
-    }
-
-    override fun onDestroy() {
-        stopAll()
-        super.onDestroy()
+        stopAlarmBtn.visibility = if (state == TimerService.TimerState.ALARMING) View.VISIBLE else View.GONE
+        toggleBtn.text = if (state == TimerService.TimerState.IDLE) "Saati Başlat" else "Saati Tamamen Kapat"
     }
 }
