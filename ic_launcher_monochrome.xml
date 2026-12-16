@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Üst düğme -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M48,29h12a2,2 0,0 1,2 2v2a2,2 0,0 1,-2 2h-12a2,2 0,0 1,-2 -2v-2a2,2 0,0 1,2 -2z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M51.5,35h5v4h-5z" />
+    <!-- Yan düğme (45 derece) -->
+    <group
+        android:pivotX="54"
+        android:pivotY="60"
+        android:rotation="45">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M51.5,33.5h5v4h-5z" />
+    </group>
+    <!-- Kadran -->
+    <path
+        android:pathData="M54,39a21,21 0,1 1,0 42a21,21 0,1 1,0 -42z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5" />
+    <!-- Geçen süre dilimi -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,60L54,45A15,15 0,0 1,66.99 67.5Z" />
+    <!-- Merkez -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,57.5a2.5,2.5 0,1 1,0 5a2.5,2.5 0,1 1,0 -5z" />
+</vector>
