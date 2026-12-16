@@ -42,14 +42,14 @@ class TimerService : Service() {
         private const val NOTIF_ID = 1001        // sürekli duran sayaç bildirimi
         private const val ALARM_NOTIF_ID = 1002  // süre dolunca çıkan alarm bildirimi
 
-        const val WORK_DURATION_MS = 9 * 60 * 1000L   // 9 dakika
-        const val COOLDOWN_DURATION_MS = 20 * 1000L   // 20 saniye
+        // Odak ve mola süreleri artık TimerSettings'ten okunuyor.
         private const val ALARM_WAKELOCK_MS = 10 * 60 * 1000L
         private const val VOLUME_STEP_MS = 1500L
 
         private const val PREFS = "timer_state"
         private const val KEY_STATE = "state"
         private const val KEY_END_AT = "end_at"
+        private const val KEY_PHASE_DURATION = "phase_duration"
         private const val KEY_BOOT = "boot_count"
 
         @Volatile
@@ -61,15 +61,20 @@ class TimerService : Service() {
         var endAtElapsed: Long = 0L
             private set
 
-        /** Ekranda gösterilecek kalan saniye; her zaman bitiş anından hesaplanır (kayma olmaz). */
-        fun secondsLeft(): Int = when (currentState) {
-            TimerState.RUNNING, TimerState.COOLDOWN -> {
-                val remaining = endAtElapsed - SystemClock.elapsedRealtime()
-                if (remaining <= 0) 0 else ((remaining + 999) / 1000).toInt()
-            }
-            TimerState.ALARMING -> 0
-            TimerState.IDLE -> (WORK_DURATION_MS / 1000).toInt()
+        /** Şu anki aşamanın toplam süresi (halkadaki ilerleme oranı için). */
+        @Volatile
+        var phaseDurationMs: Long = 0L
+            private set
+
+        /** Kalan süre (ms); her zaman bitiş anından hesaplanır, bu yüzden kayma olmaz. */
+        fun remainingMs(): Long = when (currentState) {
+            TimerState.RUNNING, TimerState.COOLDOWN ->
+                (endAtElapsed - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            else -> 0L
         }
+
+        /** Ekranda gösterilecek kalan saniye (yukarı yuvarlanmış). */
+        fun secondsLeft(): Int = ((remainingMs() + 999) / 1000).toInt()
 
         private fun bootCount(context: Context): Int =
             Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
@@ -84,16 +89,19 @@ class TimerService : Service() {
             if (state == TimerState.IDLE || prefs.getInt(KEY_BOOT, -2) != bootCount(context)) {
                 currentState = TimerState.IDLE
                 endAtElapsed = 0L
+                phaseDurationMs = 0L
                 return
             }
             currentState = state
             endAtElapsed = prefs.getLong(KEY_END_AT, 0L)
+            phaseDurationMs = prefs.getLong(KEY_PHASE_DURATION, 0L)
         }
 
         private fun saveState(context: Context) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(KEY_STATE, currentState.name)
                 .putLong(KEY_END_AT, endAtElapsed)
+                .putLong(KEY_PHASE_DURATION, phaseDurationMs)
                 .putInt(KEY_BOOT, bootCount(context))
                 .apply()
         }
@@ -192,8 +200,13 @@ class TimerService : Service() {
         stopAlarmSound()
         cancelScheduled()
         currentState = state
-        endAtElapsed = SystemClock.elapsedRealtime() +
-            if (state == TimerState.COOLDOWN) COOLDOWN_DURATION_MS else WORK_DURATION_MS
+        // Süreler her aşama başında güncel ayarlardan okunur
+        phaseDurationMs = if (state == TimerState.COOLDOWN) {
+            TimerSettings.cooldownDurationMs(this)
+        } else {
+            TimerSettings.workDurationMs(this)
+        }
+        endAtElapsed = SystemClock.elapsedRealtime() + phaseDurationMs
         saveState(this)
         scheduleTimeUp()
         updateNotification()
@@ -244,6 +257,7 @@ class TimerService : Service() {
         releaseWakeLock()
         currentState = TimerState.IDLE
         endAtElapsed = 0L
+        phaseDurationMs = 0L
         saveState(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         notificationManager().cancel(NOTIF_ID)
@@ -429,7 +443,7 @@ class TimerService : Service() {
      */
     private fun buildNotification(): Notification {
         val builder = newBuilder(TIMER_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_stat_timer)
             .setContentIntent(openAppPendingIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -462,9 +476,9 @@ class TimerService : Service() {
     /** Süre dolunca: yüksek öncelikli, kilit ekranında tam ekran açılan alarm bildirimi. */
     private fun showAlarmNotification() {
         val builder = newBuilder(ALARM_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_stat_timer)
             .setContentTitle("SÜRE DOLDU!")
-            .setContentText("20 saniyelik mola için alarmı kapat")
+            .setContentText("${TimerSettings.cooldownSeconds(this)} saniyelik mola için alarmı kapat")
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(openAppPendingIntent())
