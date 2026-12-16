@@ -1,6 +1,7 @@
 package com.example.dokuzdakika
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -22,6 +23,7 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -209,6 +211,8 @@ class MainActivity : Activity() {
 
         stopAlarmBtn = styledButton(COLOR_ALARM).apply {
             visibility = View.GONE
+            textSize = 22f
+            setTypeface(typeface, Typeface.BOLD)
             setOnClickListener { sendServiceAction(TimerService.ACTION_STOP_ALARM) }
         }
         toggleBtn = styledButton(COLOR_FOCUS).apply {
@@ -381,14 +385,39 @@ class MainActivity : Activity() {
         val idle = state == TimerService.TimerState.IDLE
         setSettingsEnabled(idle)
 
-        stopAlarmBtn.text = "ALARMI KAPAT (${TimerSettings.cooldownSeconds(this)} sn mola)"
-        stopAlarmBtn.visibility =
-            if (state == TimerService.TimerState.ALARMING) View.VISIBLE else View.GONE
+        stopAlarmBtn.text = "YENİ DÖNGÜYÜ BAŞLAT\n(${TimerSettings.cooldownSeconds(this)} sn mola)"
+        if (state == TimerService.TimerState.ALARMING) {
+            growAlarmButton()
+        } else {
+            alarmBtnAnimator?.cancel()
+            stopAlarmBtn.visibility = View.GONE
+        }
 
+        // Saat sadece odak süresinde durdurulabilir; alarm ve molada buton gizlenir
+        val canToggle = idle || state == TimerService.TimerState.RUNNING
+        toggleBtn.visibility = if (canToggle) View.VISIBLE else View.GONE
         toggleBtn.text = if (idle) "Başlat" else "Durdur"
         setButtonColor(toggleBtn, if (idle) COLOR_FOCUS else COLOR_STOP)
 
         setShowOnLockScreen(state == TimerService.TimerState.ALARMING)
+    }
+
+    private var alarmBtnAnimator: ValueAnimator? = null
+
+    /** Alarm çalarken "yeni döngü" butonu aşağıya doğru büyüyerek açılır. */
+    private fun growAlarmButton() {
+        val start = dp(56)
+        val end = maxOf(dp(160), (resources.displayMetrics.heightPixels * 0.28f).toInt())
+        stopAlarmBtn.visibility = View.VISIBLE
+        alarmBtnAnimator?.cancel()
+        alarmBtnAnimator = ValueAnimator.ofInt(start, end).apply {
+            duration = 600L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                stopAlarmBtn.layoutParams = stopAlarmBtn.layoutParams.apply { height = it.animatedValue as Int }
+            }
+            start()
+        }
     }
 
     // ---------------- Yardımcılar ----------------

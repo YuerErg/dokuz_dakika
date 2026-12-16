@@ -44,7 +44,7 @@ class TimerService : Service() {
 
         // Odak ve mola süreleri artık TimerSettings'ten okunuyor.
         private const val ALARM_WAKELOCK_MS = 10 * 60 * 1000L
-        private const val VOLUME_STEP_MS = 1500L
+        private const val VOLUME_RAMP_MS = 9000L   // en kısıktan en yükseğe 9 saniye
 
         private const val PREFS = "timer_state"
         private const val KEY_STATE = "state"
@@ -116,6 +116,7 @@ class TimerService : Service() {
     private var originalVolume = -1   // -1: geri yüklenecek bir ses seviyesi yok
     private var currentVolume = 1
     private var maxVolume = 1
+    private var volumeStepMs = 1000L
 
     /**
      * Yedek sayaç: asıl tetikleyici AlarmManager'dır. Bu döngü yalnızca bitiş anı
@@ -139,7 +140,7 @@ class TimerService : Service() {
             if (currentState == TimerState.ALARMING && currentVolume < maxVolume) {
                 currentVolume++
                 setAlarmVolume(currentVolume)
-                handler.postDelayed(this, VOLUME_STEP_MS)
+                handler.postDelayed(this, volumeStepMs)
             }
         }
     }
@@ -176,8 +177,11 @@ class TimerService : Service() {
                 }
             }
             ACTION_STOP_ALL -> {
-                stopAll()
-                stopSelf()
+                // Yanlışlıkla kapatmayı önlemek için sadece odak süresinde (veya zaten kapalıyken) durdurulabilir
+                if (currentState == TimerState.RUNNING || currentState == TimerState.IDLE) {
+                    stopAll()
+                    stopSelf()
+                }
             }
             else -> {
                 // Bilinmeyen/boş intent: kayıtlı durumdan devam et ya da kapan.
@@ -331,6 +335,8 @@ class TimerService : Service() {
     }
 
     private fun alarmUris(): List<Uri> = listOfNotNull(
+        // Önce uygulamanın kendi klasik zilli saat sesi
+        Uri.parse("android.resource://$packageName/${R.raw.alarm_bell}"),
         RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
         RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
         RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
@@ -370,7 +376,9 @@ class TimerService : Service() {
         // Hiçbir ses açılamazsa alarm bildiriminin titreşimi yine çalışır.
 
         handler.removeCallbacks(volumeStepRunnable)
-        handler.postDelayed(volumeStepRunnable, VOLUME_STEP_MS)
+        // 1. seviyeden maksimuma 9 saniyede eşit adımlarla çık
+        volumeStepMs = if (maxVolume > 1) VOLUME_RAMP_MS / (maxVolume - 1) else VOLUME_RAMP_MS
+        handler.postDelayed(volumeStepRunnable, volumeStepMs)
     }
 
     private fun stopAlarmSound() {
